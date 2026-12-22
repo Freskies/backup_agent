@@ -1,0 +1,40 @@
+root = true
+
+[*]
+end_of_line = crlf
+indent_style = tab
+indent_size = 3
+tab_width = 3
+ij_smart_tabs = true
+trim_trailing_whitespace = false
+
+[*.{html,htm,java,js,jsx,cjs,mjs,rs,ts,tsx,cts,mts,xml}]
+ij_continuation_indent_size = 3
+
+[*.{css,json,jsonc}]
+ij_continuation_indent_size = 6
+
+[*.{json,jsonc}]
+ij_smart_tabs = false
+
+[*.{js,jsx,cjs,mjs}]
+ij_javascript_force_semicolon_style = true
+ij_javascript_force_quote_style = true
+ij_javascript_spaces_within_object_literal_braces = true
+ij_javascript_spaces_within_imports = true
+ij_javascript_align_multiline_parameters = false
+ij_javascript_space_before_method_parentheses = true
+
+[*.{ts,tsx,cts,mts}]
+ij_typescript_reformat_c_style_comments = true
+ij_typescript_spaces_within_object_literal_braces = true
+ij_typescript_spaces_within_imports = true
+ij_typescript_space_before_method_parentheses = true
+ij_typescript_keep_simple_blocks_in_one_line = true
+ij_typescript_keep_simple_methods_in_one_line = true
+ij_typescript_wrap_comments = true
+
+[*.{md,markdown}]
+indent_size = unset
+tab_width = unset
+ij_wrap_on_typing = true

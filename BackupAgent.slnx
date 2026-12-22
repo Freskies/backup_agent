@@ -1,0 +1,4 @@
+<Solution>
+	<Project Path="Desktop/BackupAgent.csproj"/>
+	<Project Path="Tests/BackupAgent.Tests.csproj"/>
+</Solution>

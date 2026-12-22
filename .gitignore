@@ -1,0 +1,23 @@
+# JetBrains IDEs
+.idea/
+*.iml
+*.iws
+*.ipr
+*.DotSettings.user
+*.sln.iml
+
+# Local build and test output
+[Bb]in/
+[Oo]bj/
+TestResults/
+
+# Local environment and logs
+.env
+.env.*
+!.env.example
+*.log
+
+# Operating system metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
