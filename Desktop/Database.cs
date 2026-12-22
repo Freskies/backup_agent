@@ -13,7 +13,7 @@ internal enum Engine { SqlServer, PostgreSql, MySql, MariaDb, Sqlite }
 internal sealed class Database(Engine engine, string host, string port, string user, string password,
 	bool integrated = false, bool trust = false)
 {
-	public string Extension => engine switch
+	private string Extension => engine switch
 	{
 		Engine.SqlServer => ".bacpac",
 		Engine.PostgreSql => ".dump",
@@ -192,7 +192,7 @@ internal sealed class Database(Engine engine, string host, string port, string u
 		var installed = Directory.Exists(parent)
 			? Directory.GetDirectories(parent, pattern)
 				.OrderByDescending(d => int.TryParse(Path.GetFileName(d), out var version) ? version : 0)
-				.ThenByDescending(d => d)
+				.ThenByDescending(d => d, StringComparer.Ordinal)
 				.Select(d => Path.Combine(d, "bin"))
 			: [];
 		var paths = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';');
