@@ -19,7 +19,7 @@ internal sealed class SqliteDatabase(string path) : IDatabase
 
 	public string[] List(Action<string>? report = null)
 	{
-		report?.Invoke("Apertura del file SQLite…");
+		report?.Invoke("Apertura del file SQLite");
 		if (!File.Exists(path) || new FileInfo(path).Length == 0)
 			throw new IOException("Scegli un database SQLite esistente e non vuoto.");
 		using var file = OpenFile(path, SqliteOpenMode.ReadOnly);
@@ -32,12 +32,12 @@ internal sealed class SqliteDatabase(string path) : IDatabase
 	public string Backup(string name, string folder, Action<string>? report = null) =>
 		BackupFile.Export(name, folder, ".sqlite", report, temp =>
 		{
-			report?.Invoke("Apertura del database SQLite…");
+			report?.Invoke("Apertura del database SQLite");
 			using var source = OpenFile(path, SqliteOpenMode.ReadOnly);
 			using var destination = OpenFile(temp, SqliteOpenMode.ReadWriteCreate);
-			report?.Invoke("Copia del database SQLite…");
+			report?.Invoke("Copia del database SQLite");
 			source.BackupDatabase(destination);
-			report?.Invoke("Verifica dell’integrità della copia SQLite…");
+			report?.Invoke("Verifica dell’integrità della copia SQLite");
 			using var check = destination.CreateCommand();
 			check.CommandText = "PRAGMA quick_check";
 			if (check.ExecuteScalar() as string != "ok")

@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BackupAgent.Databases;
+using BackupAgent.Encryption;
+using BackupAgent.Scheduling;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Microsoft.SqlServer.Dac;
@@ -11,9 +13,46 @@ namespace BackupAgent.Tests;
 
 internal static class Program
 {
+	private static async Task CheckElevation(BackupSettings settings)
+	{
+		foreach (var input in new BackupSettings?[] { null, settings })
+		{
+			if (await TaskElevation.LaunchAsync(input, info =>
+				{
+					if (!info.UseShellExecute || info.Verb != "runas" || info.ArgumentList[0] != "--tasks" ||
+						info.ArgumentList.Count != (input == null ? 1 : 2))
+						throw new Exception("Unexpected elevation request");
+					throw new System.ComponentModel.Win32Exception(1223);
+				}))
+				throw new Exception("Cancelled elevation accepted");
+		}
+
+		Task<string>? result = null;
+		await TaskElevation.LaunchAsync(settings, info =>
+		{
+			info.Verb = "";
+			info.UseShellExecute = false;
+			info.RedirectStandardOutput = true;
+			var child = System.Diagnostics.Process.Start(info) ?? throw new Exception("Missing task receiver");
+			result = child.StandardOutput.ReadToEndAsync();
+			return child;
+		});
+		if (result == null || await result.WaitAsync(TimeSpan.FromSeconds(20)) != "OK")
+			throw new Exception("Task settings lost during transfer");
+		Console.WriteLine("Task elevation request and transfer OK");
+	}
+
 	[STAThread]
 	private static void Main(string[] args)
 	{
+		if (args is ["--tasks", var token])
+		{
+			var settings = TaskElevation.ReceiveAsync(token).GetAwaiter().GetResult();
+			if (settings.Connection.Password == "test-secret" && settings.Connection.Engine == Engine.Sqlite &&
+				Directory.Exists(settings.Folder) && File.Exists(settings.Connection.Host))
+				Console.Write("OK");
+			return;
+		}
 		SQLitePCL.Batteries_V2.Init();
 		var folder = Directory.CreateTempSubdirectory("BackupAgent-").FullName;
 		try
@@ -28,19 +67,28 @@ internal static class Program
 				sql.Backup("sample", "relative", steps.Add);
 				throw new Exception("Invalid destination accepted");
 			}
-			catch (IOException) when (steps.Contains("Verifica della cartella di destinazione…"))
+			catch (IOException) when (steps.Contains("Verifica della cartella di destinazione"))
 			{
 				Console.WriteLine("BAK destination check OK");
 			}
 			var window = new MainWindow();
+			var tasks = new TasksWindow(null, null);
+			if (tasks.Unit.SelectedIndex != 2 || tasks.Amount.Text != "1") throw new Exception("Expected daily schedule");
+			tasks.Close();
 			if (!window.Format.Text.Contains("BAK")) throw new Exception("Expected native backup by default");
-			if (window.Folder.Visibility != Visibility.Visible || window.ServerFolder.Visibility != Visibility.Collapsed)
+			if (!window.Browse.IsEnabled || window.Folder.Visibility != Visibility.Visible || window.ServerFolder.Visibility != Visibility.Collapsed)
 				throw new Exception("Expected local BAK destination");
 			window.SqlFormat.SelectedIndex = 2;
-			if (window.ServerFolder.Visibility != Visibility.Visible) throw new Exception("Missing direct server backup");
+			window.Encrypt.IsChecked = true;
+			if (window.Start.IsEnabled || !window.Format.Text.Contains("cifratura"))
+				throw new Exception("Missing direct backup encryption warning");
+			window.Encrypt.IsChecked = false;
+			if (window.Browse.IsEnabled || window.ServerFolder.Visibility != Visibility.Visible ||
+				!window.Format.Text.Contains("percorso sul server"))
+				throw new Exception("Expected manual server path entry");
 			window.ServerFolder.Text = @"D:\Backup";
 			window.SqlFormat.SelectedIndex = 1;
-			if (window.Folder.Visibility != Visibility.Visible || window.ServerFolder.Visibility != Visibility.Collapsed ||
+			if (!window.Browse.IsEnabled || window.Folder.Visibility != Visibility.Visible || window.ServerFolder.Visibility != Visibility.Collapsed ||
 				!window.Format.Text.Contains("BACPAC")) throw new Exception("Expected local BACPAC destination");
 			window.Provider.SelectedIndex = 1;
 			if (window.SqlFormat.Visibility != Visibility.Collapsed) throw new Exception("Unexpected SQL format selector");
@@ -110,9 +158,13 @@ internal static class Program
 		var name = client.List().Single();
 		var stages = new List<string>();
 		var path = client.Backup(name, folder, stages.Add);
-		if (!stages.SequenceEqual(["Verifica della cartella di destinazione…", "Apertura del database SQLite…", "Copia del database SQLite…", "Verifica dell’integrità della copia SQLite…", "Verifica e salvataggio del file di backup…"]))
+		if (!stages.SequenceEqual(["Verifica della cartella di destinazione", "Apertura del database SQLite", "Copia del database SQLite", "Verifica dell’integrità della copia SQLite", "Verifica e salvataggio del file di backup"]))
 			throw new Exception("Unexpected SQLite progress");
 		if (client.Backup(name, folder) == path) throw new Exception("Duplicate file");
+		CheckSchedule(folder, source, name);
+		command.CommandText = "CREATE TABLE payload AS SELECT randomblob(2200000) AS data";
+		command.ExecuteNonQuery();
+		CheckEncryption(folder, client, name);
 		command.CommandText = "DELETE FROM sample";
 		command.ExecuteNonQuery();
 		using var copy = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
@@ -122,6 +174,138 @@ internal static class Program
 		if ((long?)query.ExecuteScalar() != 42) throw new Exception("Missing data");
 		if (Directory.GetFiles(folder, "*.partial*").Length != 0) throw new Exception("Partial files");
 		Console.WriteLine("SQLite OK");
+	}
+
+	private sealed class TestClock : TimeProvider
+	{
+		public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+		public override DateTimeOffset GetUtcNow() => Now;
+	}
+
+	private static void CheckSchedule(string folder, string source, string name)
+	{
+		var clock = new TestClock();
+		var path = Path.Combine(folder, "tasks.db");
+		var store = new TaskStore(path);
+		var destination = Directory.CreateDirectory(Path.Combine(folder, "scheduled")).FullName;
+		var connection = new ConnectionSettings(Engine.Sqlite, source, "", "", "test-secret", false, false);
+		var settings = new BackupSettings(connection, name, destination, SqlBackupFormat.Bak, null);
+		Task.Run(() => CheckElevation(settings)).GetAwaiter().GetResult();
+		store.Add("Daily", settings, 1440, clock.Now.UtcDateTime);
+		store.Add("Missing", settings with { Connection = connection with { Host = source + ".missing" } },
+			60, clock.Now.UtcDateTime);
+		store = new TaskStore(path);
+		var daily = store.List().Single(t => t.Name == "Daily");
+		if (daily.Settings != settings || store.RunNext(clock) || File.ReadAllText(path).Contains("test-secret"))
+			throw new Exception("Invalid saved schedule");
+		store.SetEnabled(daily.Id, false);
+		clock.Now = clock.Now.AddDays(3);
+		if (!store.RunNext(clock) || store.RunNext(clock) || !store.List().Single(t => t.Name == "Missing").Result.Contains("Errore"))
+			throw new Exception("Expected one failed attempt");
+		store.SetEnabled(daily.Id, true);
+		if (!store.RunNext(clock) || store.RunNext(clock) || Directory.GetFiles(destination, "*.sqlite").Length != 1)
+			throw new Exception("Invalid catch-up");
+		store.Delete(store.List().Single(t => t.Name == "Missing").Id);
+		if (store.List().Single().Next != clock.Now.UtcDateTime.AddDays(1)) throw new Exception("Invalid next run");
+		clock.Now = clock.Now.AddDays(1);
+		if (!store.RunNext(clock) || Directory.GetFiles(destination, "*.sqlite").Length != 2)
+			throw new Exception("Missing second scheduled backup");
+		Console.WriteLine("Scheduled backups OK");
+	}
+
+	private sealed class LockedBackup : IDatabase, IDisposable
+	{
+		private FileStream? _file;
+		public IOException Failure { get; } = new("Simulated backup failure");
+		public string Folder { get; private set; } = "";
+
+		public string[] List(Action<string>? report = null) => throw new NotSupportedException();
+
+		public string Backup(string name, string folder, Action<string>? report = null)
+		{
+			Folder = folder;
+			_file = File.Create(Path.Combine(folder, "locked.tmp"));
+			throw Failure;
+		}
+
+		public void Dispose()
+		{
+			_file?.Dispose();
+			if (Directory.Exists(Folder)) Directory.Delete(Folder, true);
+		}
+	}
+
+	private static void CheckCleanupFailure(string destination, string publicKey)
+	{
+		using var client = new LockedBackup();
+		try
+		{
+			BackupEncryption.Create(client, "sample", destination, publicKey);
+		}
+		catch (IOException ex)
+		{
+			if (ex.InnerException is AggregateException { InnerExceptions: [var original, IOException or UnauthorizedAccessException] }
+				&& ReferenceEquals(original, client.Failure) && ex.Message.Contains(client.Failure.Message)
+				&& ex.Message.Contains(client.Folder)) return;
+			throw new Exception("Missing backup or cleanup failure", ex);
+		}
+
+		throw new Exception("Expected backup and cleanup failures");
+	}
+
+	private static void CheckEncryption(string folder, IDatabase client, string name)
+	{
+		const string password = "test only passphrase";
+		var customer = Path.Combine(folder, "customer.pem");
+		var service = Path.Combine(folder, "service.pem");
+		var customerPublic = BackupEncryption.GenerateKeys(customer, password);
+		var servicePublic = BackupEncryption.GenerateKeys(service, password);
+		var destination = Directory.CreateDirectory(Path.Combine(folder, "encrypted")).FullName;
+		var output = Path.Combine(folder, "restored.sqlite");
+
+		void Reject(Action action)
+		{
+			try { action(); }
+			catch (IOException) { return; }
+			throw new Exception("Unsafe operation accepted");
+		}
+
+		CheckCleanupFailure(destination, customerPublic);
+		Reject(() => BackupEncryption.GenerateKeys(customer, password));
+		Reject(() => BackupEncryption.Create(client, name, destination, customer));
+		var sql = new SqlServerDatabase("", "", "", true, false) { Format = SqlBackupFormat.ServerBak };
+		Reject(() => BackupEncryption.Create(sql, name, destination, customerPublic));
+		var path = BackupEncryption.Create(client, name, destination, customerPublic);
+		if (!path.EndsWith(".sqlite.enc") || Directory.GetFiles(destination).Single() != path ||
+			File.ReadAllBytes(path).AsSpan().StartsWith("SQLite"u8)) throw new Exception("Plaintext backup");
+		Reject(() => BackupEncryption.Decrypt(path, output, service, password));
+		Reject(() => BackupEncryption.Decrypt(path, output, customer, "incorrect"));
+		if (File.Exists(output)) throw new Exception("Unauthorized output");
+		BackupEncryption.Decrypt(path, output, customer, password);
+		Reject(() => BackupEncryption.Decrypt(path, output, customer, password));
+		using (var restored = new SqliteConnection($"Data Source={output};Mode=ReadOnly;Pooling=False"))
+		{
+			restored.Open();
+			using var query = restored.CreateCommand();
+			query.CommandText = "SELECT id FROM sample";
+			if ((long?)query.ExecuteScalar() != 42) throw new Exception("Invalid decrypted data");
+		}
+		File.Delete(output);
+		var shared = BackupEncryption.Create(client, name, destination, customerPublic, servicePublic: servicePublic);
+		BackupEncryption.Decrypt(shared, output, service, password);
+		var second = output + ".second";
+		BackupEncryption.Decrypt(shared, second, customer, password);
+		if (!File.ReadAllBytes(output).SequenceEqual(File.ReadAllBytes(second))) throw new Exception("Recipient mismatch");
+		File.Delete(output);
+		var bytes = File.ReadAllBytes(shared);
+		bytes[^1] ^= 1;
+		File.WriteAllBytes(shared, bytes);
+		Reject(() => BackupEncryption.Decrypt(shared, output, customer, password));
+		File.WriteAllBytes(shared, bytes[..^32]);
+		Reject(() => BackupEncryption.Decrypt(shared, output, customer, password));
+		if (File.Exists(output) || Directory.GetFiles(folder, "*.partial").Length != 0)
+			throw new Exception("Incomplete output");
+		Console.WriteLine("Backup encryption OK");
 	}
 
 	private static void CheckLocalDb(string folder)
@@ -170,7 +354,7 @@ internal static class Program
 			var backup = client.Backup(name, folder, stages.Enqueue);
 			if (!backup.EndsWith(".bak") || Path.GetDirectoryName(backup) != folder ||
 				File.Exists(Path.Combine(staging, Path.GetFileName(backup))) ||
-				!stages.Contains("Spostamento del backup BAK…"))
+				!stages.Contains("Spostamento del backup BAK"))
 				throw new Exception("Expected a verified BAK moved to the selected folder");
 			cmd.CommandText = $"DELETE FROM [{name}].dbo.Sample; RESTORE DATABASE [{name}] FROM DISK = @file WITH REPLACE, CHECKSUM";
 			cmd.Parameters.AddWithValue("@file", backup);

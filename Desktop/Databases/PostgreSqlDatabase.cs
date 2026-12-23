@@ -22,7 +22,7 @@ internal sealed class PostgreSqlDatabase(string host, string port, string user, 
 
 	public string[] List(Action<string>? report = null)
 	{
-		report?.Invoke("Connessione e lettura dell’elenco dei database…");
+		report?.Invoke("Connessione e lettura dell’elenco dei database");
 		var json = DatabaseClientRunner.Run(CreateClient("psql"), ["-XAt", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-c",
 			"SELECT json_agg(datname ORDER BY datname) FROM pg_database WHERE datallowconn AND NOT datistemplate AND has_database_privilege(datname,'CONNECT')"]);
 		return JsonSerializer.Deserialize<string[]>(json) ?? [];
@@ -31,7 +31,7 @@ internal sealed class PostgreSqlDatabase(string host, string port, string user, 
 	public string Backup(string name, string folder, Action<string>? report = null) =>
 		BackupFile.Export(name, folder, ".dump", report, temp =>
 		{
-			report?.Invoke("Connessione ed esportazione con pg_dump…");
+			report?.Invoke("Connessione ed esportazione con pg_dump");
 			var info = CreateClient("pg_dump");
 			// libpq can interpret a database argument as a connection string.
 			info.Environment["PGDATABASE"] = name;

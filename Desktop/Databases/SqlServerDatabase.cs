@@ -25,10 +25,10 @@ internal sealed class SqlServerDatabase(string host, string user, string passwor
 
 	public string[] List(Action<string>? report = null)
 	{
-		report?.Invoke("Connessione a SQL Server…");
+		report?.Invoke("Connessione a SQL Server");
 		using var connection = new SqlConnection(SqlConnectionString("master"));
 		connection.Open();
-		report?.Invoke("Lettura dell’elenco dei database accessibili…");
+		report?.Invoke("Lettura dell’elenco dei database accessibili");
 		using var command = connection.CreateCommand();
 		command.CommandText = """
 			SELECT name FROM sys.databases
@@ -100,12 +100,12 @@ internal sealed class SqlServerDatabase(string host, string user, string passwor
 		command.Parameters.AddWithValue("@database", name);
 		try
 		{
-			report?.Invoke("Connessione a SQL Server…");
+			report?.Invoke("Connessione a SQL Server");
 			connection.Open();
 			var staging = direct ? folder : DefaultBackupFolder(connection);
 			path = staging.StartsWith('/') ? staging.TrimEnd('/') + "/" + fileName : Path.Combine(staging, fileName);
 			command.Parameters.AddWithValue("@path", path);
-			report?.Invoke("Backup completo sul server…");
+			report?.Invoke("Backup completo sul server");
 			command.CommandText = "BACKUP DATABASE @database TO DISK = @path WITH COPY_ONLY, CHECKSUM";
 			command.ExecuteNonQuery();
 		}
@@ -115,7 +115,7 @@ internal sealed class SqlServerDatabase(string host, string user, string passwor
 		}
 		try
 		{
-			report?.Invoke("Verifica del backup BAK…");
+			report?.Invoke("Verifica del backup BAK");
 			command.CommandText = "RESTORE VERIFYONLY FROM DISK = @path WITH CHECKSUM";
 			command.ExecuteNonQuery();
 		}
@@ -124,19 +124,19 @@ internal sealed class SqlServerDatabase(string host, string user, string passwor
 			throw new IOException($"File creato ma verifica non riuscita. Controlla il file e i permessi di ripristino sul server. {path}", ex);
 		}
 		if (direct) return path;
-		report?.Invoke("Spostamento del backup BAK…");
+		report?.Invoke("Spostamento del backup BAK");
 		return BackupFile.MoveBackup(path, Path.Combine(folder, fileName));
 	}
 
 	private void ExportBacpac(string name, string temp, Action<string>? report)
 	{
 		var settings = SqlConnectionString(name);
-		report?.Invoke("Connessione al database SQL Server…");
+		report?.Invoke("Connessione al database SQL Server");
 		try
 		{
 			using var connection = new SqlConnection(settings);
 			connection.Open();
-			report?.Invoke("Verifica dei permessi su schema e tabelle…");
+			report?.Invoke("Verifica dei permessi su schema e tabelle");
 			CheckPermissions(connection);
 		}
 		catch (SqlException ex)
@@ -144,7 +144,7 @@ internal sealed class SqlServerDatabase(string host, string user, string passwor
 			throw new IOException("Impossibile verificare l’accesso al database. Controlla la connessione e i permessi.", ex);
 		}
 
-		report?.Invoke("Avvio dell’esportazione BACPAC…");
+		report?.Invoke("Avvio dell’esportazione BACPAC");
 		var service = new DacServices(settings);
 		service.ProgressChanged += (_, e) =>
 		{

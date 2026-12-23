@@ -16,6 +16,7 @@ TestResults/
 .env.*
 !.env.example
 *.log
+*.pem
 
 # Operating system metadata
 .DS_Store

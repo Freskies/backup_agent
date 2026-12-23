@@ -4,14 +4,29 @@
 Il progetto referenzia Desktop. Una verifica fallita genera un’eccezione e un codice di uscita
 diverso da zero. La cartella temporanea dei backup viene rimossa alla fine.
 
-Esegui dalla radice `dotnet run --project Tests`. Il test crea un database SQLite con WAL,
+Esegui dalla radice `dotnet run --project Tests`. `CheckElevation` simula il lancio e
+il rifiuto della richiesta UAC. Verifica il trasferimento tramite named pipe tra due processi.
+Per provare UAC da un account senza elevazione, annulla **Task pianificati** e verifica
+che la finestra principale sia utilizzabile. Poi conferma **Pianifica** e verifica
+database e destinazione nella finestra dei task.
+
+Con un orologio simulato, `CheckSchedule`
+verifica persistenza, protezione delle credenziali, pausa, ripresa, errore, recupero di una
+scadenza, ripetizione ed eliminazione. Attendi `Scheduled backups OK`. La prova non installa
+il servizio. Per verificarlo segui la [guida alla pianificazione](../Desktop/Scheduling/README.md).
+Il test crea un database SQLite con WAL,
 controlla la sequenza delle fasi, produce due copie, modifica la sorgente e verifica che la prima copia conservi il dato originale.
 Controlla anche il formato BAK predefinito e il passaggio a BACPAC e a PostgreSQL.
 Verifica lo spostamento del BAK, la coincidenza dei percorsi, la conservazione dei file
 in caso di conflitto e il controllo della destinazione prima della connessione.
 Verifica che `DatabaseFactory` restituisca il tipo previsto per ogni motore senza aprire connessioni.
-I risultati attesi sono `SQLite OK`, `Database factory OK`, `BAK move OK`, `BAK destination check OK` e `SQL format 
-selection OK`.
+`CheckEncryption` crea chiavi temporanee e verifica il recupero di un backup SQLite su più
+blocchi, con uno e due destinatari. Controlla chiavi e password errate, alterazioni,
+troncamenti, conflitti tra file e il blocco del BAK diretto con cifratura.
+Un file bloccato simula il fallimento della pulizia dopo un errore di backup.
+Il test verifica che restino disponibili entrambi gli errori e il percorso da eliminare.
+I risultati attesi sono `Backup encryption OK`, `SQLite OK`, `Database factory OK`,
+`BAK move OK`, `BAK destination check OK` e `SQL format selection OK`.
 
 Opzioni aggiuntive da passare dopo `--` al comando precedente
 

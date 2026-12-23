@@ -5,6 +5,9 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BackupAgent.Databases;
+using BackupAgent.Encryption;
+using BackupAgent.Scheduling;
+using System.ServiceProcess;
 using Microsoft.Win32;
 
 namespace BackupAgent;
@@ -12,6 +15,7 @@ namespace BackupAgent;
 public partial class MainWindow
 {
 	private IDatabase? _database;
+	private ConnectionSettings? _connection;
 	private string? _localFolder;
 	private bool Direct => Current == Engine.SqlServer && SqlFormat.SelectedIndex == 2;
 	private string? Destination => Direct ? ServerFolder.Text.Trim() : _localFolder;
@@ -19,9 +23,39 @@ public partial class MainWindow
 	private Engine Current => (Engine)Provider.SelectedIndex;
 
 	[STAThread]
-	public static void Main()
+	public static void Main(string[] args)
 	{
 		SQLitePCL.Batteries_V2.Init();
+		if (args is ["--service"])
+		{
+			ServiceBase.Run(new BackupService());
+			return;
+		}
+		if (args is [TaskElevation.Argument, ..])
+		{
+			if (!TaskElevation.IsAdministrator())
+			{
+				MessageBox.Show("Servono i privilegi di amministratore per gestire i task.", "Backup Agent");
+				return;
+			}
+			BackupSettings? settings;
+			try
+			{
+				settings = args switch
+				{
+					[_, var token] => TaskElevation.ReceiveAsync(token).GetAwaiter().GetResult(),
+					[_] => null,
+					_ => throw new ArgumentException()
+				};
+			}
+			catch (Exception)
+			{
+				MessageBox.Show("Impossibile ricevere la configurazione. Premi di nuovo Pianifica.", "Backup Agent");
+				return;
+			}
+			new Application().Run(new TasksWindow(null, settings));
+			return;
+		}
 		new Application().Run(new MainWindow());
 	}
 
@@ -54,21 +88,27 @@ public partial class MainWindow
 		Message("Imposta la connessione per iniziare.");
 	}
 
-	private void ChangeFormat(object sender, SelectionChangedEventArgs e)
+	private void ChangeEncryption(object sender, RoutedEventArgs e) => UpdateFormat();
+
+	private void ChangeFormat(object sender, SelectionChangedEventArgs e) => UpdateFormat();
+
+	private void UpdateFormat()
 	{
 		if (ServerFolder == null) return;
 		ServerFolder.Visibility = Direct ? Visibility.Visible : Visibility.Collapsed;
 		Folder.Visibility = Direct ? Visibility.Collapsed : Visibility.Visible;
 		Format.Text = Current switch
 		{
-			Engine.SqlServer when Direct => "BAK · Indica una cartella scrivibile da SQL Server sul server o in rete. Sfoglia mostra le cartelle di questo PC.",
+			Engine.SqlServer when Direct && Encrypt.IsChecked == true => "Con un percorso sul server la cifratura non è disponibile. Scegli Backup con trasferimento locale o Schema e dati.",
+			Engine.SqlServer when Direct => "BAK · Inserisci il percorso sul server o in rete. SQL Server deve poter scrivere nella cartella.",
 			Engine.SqlServer when SqlFormat.SelectedIndex == 0 => "BAK · SQL Server crea e verifica il backup nella cartella predefinita. L’app lo sposta nella cartella scelta con Sfoglia.",
 			Engine.SqlServer => "BACPAC · Esporta schema e dati. Per una copia coerente sospendi le scritture. Non include il log né le impostazioni del server.",
 			Engine.PostgreSql => "DUMP · Archivio PostgreSQL da ripristinare con pg_restore.",
 			Engine.Sqlite => "SQLITE · Copia del database con verifica di integrità.",
 			_ => "SQL · Schema e dati. Sospendi le modifiche allo schema e le scritture sulle tabelle non transazionali."
 		};
-		SelectionChangedHandler(sender, e);
+		if (Names.SelectedItem != null) UpdateDestinationMessage();
+		UpdateControls();
 	}
 
 	private void ChangeServerFolder(object sender, TextChangedEventArgs e)
@@ -94,8 +134,7 @@ public partial class MainWindow
 	{
 		var picker = new OpenFolderDialog { Title = "Scegli dove salvare il backup" };
 		if (picker.ShowDialog(this) != true) return;
-		if (Direct) ServerFolder.Text = picker.FolderName;
-		else Folder.ToolTip = _localFolder = Folder.Text = picker.FolderName;
+		Folder.ToolTip = _localFolder = Folder.Text = picker.FolderName;
 		if (Names.SelectedItem != null) Message("Pronto per il backup.");
 		UpdateControls();
 	}
@@ -111,14 +150,18 @@ public partial class MainWindow
 	{
 		var connected = _database != null;
 		Settings.IsEnabled = !_busy && !connected;
-		Browse.IsEnabled = Names.IsEnabled = Connect.IsEnabled = !_busy;
+		Browse.IsEnabled = !_busy && !Direct;
+		Names.IsEnabled = Connect.IsEnabled = !_busy;
 		Connect.Content = connected ? "Disconnetti" : "Connetti";
-		State.Text = connected ? "●   Connesso" : _busy ? "●   Connessione…" : "●   Disconnesso";
+		State.Text = connected ? "●   Connesso" : _busy ? "●   Connessione" : "●   Disconnesso";
 		State.Foreground = connected ? Brushes.DarkGreen : Brushes.SlateGray;
 		Badge.Background = connected ? Brushes.Honeydew : new SolidColorBrush(Color.FromRgb(229, 235, 244));
 		Refresh.IsEnabled = connected && !_busy;
 		SqlFormat.IsEnabled = ServerFolder.IsEnabled = !_busy;
-		Start.IsEnabled = connected && !_busy && Names.SelectedItem != null && !string.IsNullOrWhiteSpace(Destination);
+		Tools.IsEnabled = EncryptionTools.IsEnabled = !_busy;
+		Start.Content = Encrypt.IsChecked == true ? "Crea backup cifrato" : "Crea backup";
+		Plan.IsEnabled = Start.IsEnabled = connected && !_busy && Names.SelectedItem != null && !string.IsNullOrWhiteSpace(Destination)
+			&& !(Direct && Encrypt.IsChecked == true);
 		Empty.Visibility = Names.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 		Hint.Text = connected ? "Verifica i permessi o aggiorna l’elenco." : "Connettiti per vedere i database disponibili.";
 		Progress.IsIndeterminate = _busy;
@@ -137,6 +180,7 @@ public partial class MainWindow
 	private void Disconnect()
 	{
 		_database = null;
+		_connection = null;
 		ServerFolder.Clear();
 		Secret.Clear();
 		Names.ItemsSource = null;
@@ -160,9 +204,9 @@ public partial class MainWindow
 				Message("Controlla i campi della connessione e la porta.", true);
 				return;
 			}
-			var client = DatabaseFactory.Create(Current, Host.Text.Trim(), Port.Text.Trim(), Username.Text.Trim(),
-				Secret.Password, WindowsLogin.IsChecked == true, Trust.IsChecked == true);
-			await LoadNames(client);
+			_connection = new ConnectionSettings(Current, Host.Text.Trim(), Port.Text.Trim(), Username.Text.Trim(),
+				Secret.Password, Current == Engine.SqlServer && WindowsLogin.IsChecked == true, Trust.IsChecked == true);
+			await LoadNames(_connection.Connect());
 		}
 		catch (Exception ex)
 		{
@@ -185,9 +229,9 @@ public partial class MainWindow
 	private async Task<T> RunOperation<T>(Func<Action<string>, T> operation)
 	{
 		var elapsed = Stopwatch.StartNew();
-		var stage = "Preparazione…";
+		var stage = "Preparazione";
 		var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-		timer.Tick += (_, _) => Message($"{elapsed.Elapsed:hh\\:mm\\:ss} · {Volatile.Read(ref stage)}");
+		timer.Tick += (_, _) => Message($@"{elapsed.Elapsed:hh\:mm\:ss} · {Volatile.Read(ref stage)}");
 		try
 		{
 			_busy = true;
@@ -223,15 +267,110 @@ public partial class MainWindow
 			: "Connessione non riuscita. Controlla server, credenziali e certificato.", true);
 	}
 
+	private async void GenerateKeys(object sender, RoutedEventArgs e)
+	{
+		try
+		{
+			var picker = new SaveFileDialog
+			{
+				Title = "Salva la nuova chiave privata", Filter = "Chiave privata|*.pem",
+				FileName = "cliente.pem", OverwritePrompt = false
+			};
+			if (picker.ShowDialog(this) != true || new KeyPasswordWindow(this, true).Prompt() is not { } password) return;
+			var privatePath = picker.FileName;
+			var publicPath = await RunOperation(report =>
+			{
+				report("Generazione delle chiavi");
+				return BackupEncryption.GenerateKeys(privatePath, password);
+			});
+			Message("Chiavi generate.");
+			MessageBox.Show(this, $"Chiave privata da custodire\n{picker.FileName}\n\nChiave pubblica da usare per i backup\n{publicPath}", "Backup Agent");
+		}
+		catch (Exception)
+		{
+			Message("Impossibile salvare le chiavi. Scegli un nome nuovo e una cartella scrivibile.", true);
+		}
+	}
+
+	private async void DecryptBackup(object sender, RoutedEventArgs e)
+	{
+		try
+		{
+			var source = new OpenFileDialog { Title = "Scegli il backup cifrato", Filter = "Backup cifrato|*.enc" };
+			var key = new OpenFileDialog { Title = "Scegli la chiave privata", Filter = "Chiave privata|*.pem" };
+			if (source.ShowDialog(this) != true || key.ShowDialog(this) != true) return;
+			var sourcePath = source.FileName;
+			var privatePath = key.FileName;
+			var output = new SaveFileDialog
+			{
+				Title = "Salva il backup in chiaro con un nome nuovo",
+				FileName = Path.GetFileNameWithoutExtension(sourcePath), OverwritePrompt = false
+			};
+			if (output.ShowDialog(this) != true || new KeyPasswordWindow(this, false).Prompt() is not { } password) return;
+			var destination = output.FileName;
+			var path = await RunOperation(report =>
+			{
+				report("Decifratura del backup");
+				BackupEncryption.Decrypt(sourcePath, destination, privatePath, password);
+				return destination;
+			});
+			Message("Backup decifrato.");
+			MessageBox.Show(this, $"Backup in chiaro salvato in\n{path}", "Backup Agent");
+		}
+		catch (Exception ex)
+		{
+			Message(ex is IOException ? ex.Message : "Decifratura non riuscita. Controlla i permessi e lo spazio disponibile.", true);
+		}
+	}
+
+	private void ShowTasks(object sender, RoutedEventArgs e) => OpenTasks(null);
+
+	private void Schedule(object sender, RoutedEventArgs e)
+	{
+		if (ReadSettings() is { } settings) OpenTasks(settings);
+	}
+
+	private async void OpenTasks(BackupSettings? settings)
+	{
+		if (TaskElevation.IsAdministrator())
+		{
+			new TasksWindow(this, settings).ShowDialog();
+			return;
+		}
+		IsEnabled = false;
+		try
+		{
+			if (!await TaskElevation.LaunchAsync(settings, Process.Start))
+				Message("Richiesta di amministratore annullata.");
+		}
+		catch (Exception)
+		{
+			Message("Impossibile aprire la pianificazione con i privilegi di amministratore.", true);
+		}
+		finally
+		{
+			IsEnabled = true;
+		}
+	}
+
+	private BackupSettings? ReadSettings()
+	{
+		if (_connection == null || Destination is not { } folder || Names.SelectedItem is not string name) return null;
+		string? publicPath = null;
+		if (Encrypt.IsChecked != true)
+			return new BackupSettings(_connection, name, folder, (SqlBackupFormat)SqlFormat.SelectedIndex, publicPath);
+		var picker = new OpenFileDialog { Title = "Scegli la chiave pubblica del cliente", Filter = "Chiave pubblica|*.pem" };
+		if (picker.ShowDialog(this) != true) return null;
+		publicPath = picker.FileName;
+		return new BackupSettings(_connection, name, folder, (SqlBackupFormat)SqlFormat.SelectedIndex, publicPath);
+	}
+
 	private async void Save(object sender, RoutedEventArgs e)
 	{
 		try
 		{
-			if (_database is not { } client || Destination is not { } folder || Names.SelectedItem is not string name) return;
-			if (client is SqlServerDatabase sql)
-				sql.Format = Direct ? SqlBackupFormat.ServerBak :
-					SqlFormat.SelectedIndex == 0 ? SqlBackupFormat.Bak : SqlBackupFormat.Bacpac;
-			var path = await RunOperation(report => client.Backup(name, folder, report));
+			if (ReadSettings() is not { } settings) return;
+			var path = await RunOperation(settings.Run);
 			Message("Backup completato.");
 			var location = Direct ? "Backup verificato sul server" : "Backup completato in";
 			MessageBox.Show(this, $"{location}\n{path}", "Backup Agent", MessageBoxButton.OK, MessageBoxImage.Information);

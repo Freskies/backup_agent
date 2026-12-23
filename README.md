@@ -15,12 +15,26 @@ Dopo la compilazione puoi aprire direttamente `Desktop\bin\Release\net10.0-windo
 Mantieni accanto all’eseguibile le dipendenze generate. Per eseguirlo serve .NET Desktop Runtime 10 x64.
 
 Scegli il motore, imposta la connessione e premi **Connetti**. Seleziona un database.
-Per SQL Server il formato predefinito è **Backup completo (.bak)**. L’app sposta il backup
+Per SQL Server il formato predefinito è **Backup con trasferimento locale (.bak)**. L’app sposta il backup
 verificato dalla cartella predefinita dell’istanza alla destinazione scelta sul PC.
 Se la cartella dell’istanza è remota e non condivisa, scegli **Backup diretto sul server (.bak)**
 e inserisci un percorso sul server. Per esportare schema e dati scegli **Schema e dati (.bacpac)**.
-**Sfoglia…** mostra sempre le cartelle del PC. Premi **Crea backup**.
-Per cambiare server premi **Disconnetti**. I file prodotti non sono cifrati dall’app.
+**Sfoglia** è disabilitato per il backup diretto sul server. Premi **Crea backup**.
+Per cambiare server premi **Disconnetti**.
+
+Per eseguire backup anche con l’app chiusa, segui la [guida al servizio Windows](Desktop/Scheduling/README.md).
+Avvia Backup Agent normalmente. Windows chiede i privilegi di amministratore quando apri
+**Pianificazione → Task pianificati** o premi **Pianifica**. Dalla lista dei task puoi
+installare e avviare il servizio usando la versione pubblicata in `%ProgramFiles%\BackupAgent`.
+Dopo aver scelto database e destinazione, premi **Pianifica** e salva un task con nome
+e intervallo in minuti, ore o giorni. Il valore predefinito è un giorno.
+
+La cifratura è facoltativa e funziona offline. Sul PC del cliente usa **Strumenti → Genera chiavi**
+e custodisci la chiave privata e la password separatamente. Sul PC di backup seleziona
+**Cifra backup**, premi **Crea backup cifrato** e scegli la chiave pubblica del cliente.
+Per recuperare il file originale usa **Strumenti → Decifra backup**. Il backup diretto sul server
+non supporta questa opzione. Leggi la [guida alla cifratura](Desktop/Encryption/README.md)
+per la gestione delle copie temporanee e delle chiavi.
 
 | Motore | Requisiti | Risultato |
 | --- | --- | --- |
@@ -41,5 +55,7 @@ Per eseguire il test di base con un database temporaneo usa `dotnet run --projec
 ## Moduli
 
 - [Desktop](Desktop/README.md) gestisce l’interfaccia e la sessione di lavoro.
+- [Scheduling](Desktop/Scheduling/README.md) gestisce i task persistenti e il servizio Windows.
 - [Databases](Desktop/Databases/README.md) gestisce le connessioni e i backup dei cinque motori.
+- [Encryption](Desktop/Encryption/README.md) genera le chiavi, cifra i backup locali e recupera i file originali.
 - [Tests](Tests/README.md) usa il codice di Desktop per controllare i file generati.

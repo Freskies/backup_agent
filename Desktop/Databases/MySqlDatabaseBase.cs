@@ -21,7 +21,7 @@ internal abstract class MySqlDatabaseBase(string host, string port, string user,
 
 	public string[] List(Action<string>? report = null)
 	{
-		report?.Invoke("Connessione e lettura dell’elenco dei database…");
+		report?.Invoke("Connessione e lettura dell’elenco dei database");
 		var result = RunClient(client,
 			["-BN", "-e", "SELECT HEX(SCHEMA_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('information_schema','mysql','performance_schema','sys') ORDER BY SCHEMA_NAME"]);
 		return
@@ -34,7 +34,7 @@ internal abstract class MySqlDatabaseBase(string host, string port, string user,
 	public string Backup(string name, string folder, Action<string>? report = null) =>
 		BackupFile.Export(name, folder, ".sql", report, temp =>
 		{
-			report?.Invoke($"Esportazione con {dump}…");
+			report?.Invoke($"Esportazione con {dump}");
 			RunClient(dump,
 				["--single-transaction", "--quick", "--hex-blob", "--routines", "--events",
 					"--result-file=" + temp, "--databases", "--", name]);

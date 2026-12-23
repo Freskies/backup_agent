@@ -4,12 +4,21 @@
 `MainWindow` passa i parametri a [DatabaseFactory](Databases/README.md) e chiama
 `IDatabase.List` e `IDatabase.Backup` in background.
 La sessione conserva in memoria i parametri per riconnettersi a ogni operazione.
+**Pianifica** salva una configurazione indipendente per il [servizio Windows](Scheduling/README.md).
+Il menu **Pianificazione** apre la lista dei task anche senza connessione.
+Entrambi i comandi richiedono i privilegi di amministratore per la sola finestra dei task.
+Se annulli la richiesta di Windows, la connessione e la destinazione restano disponibili.
+Con `--service`, `Main` avvia il servizio senza aprire WPF.
 Usa **Aggiorna** per rileggere il catalogo. Con SQLite la selezione riguarda un solo file.
 La barra di stato indica la fase in corso e il tempo trascorso dall’avvio dell’operazione.
 Per i file salvati dal PC l’app prova a creare, scrivere ed eliminare un file nella cartella scelta.
+Con **Cifra backup** la finestra passa il client e la chiave pubblica a
+[BackupEncryption.Create](Encryption/README.md). La destinazione di lavoro del client
+diventa una cartella temporanea locale. **Strumenti → Genera chiavi** e **Strumenti → Decifra backup**
+sono disponibili anche senza connessione al database.
 
 - SQL Server usa SqlClient e DacFx. Indica un’istanza come `.\SQLEXPRESS` o `server,porta`.
-  Il formato predefinito **Backup completo (.bak)** usa `BACKUP DATABASE` con `COPY_ONLY`
+  Il formato predefinito **Backup con trasferimento locale (.bak)** usa `BACKUP DATABASE` con `COPY_ONLY`
   e `CHECKSUM`, seguito da `RESTORE VERIFYONLY`. Servono i permessi di backup e verifica.
   SQL Server scrive e legge nella cartella indicata da `SERVERPROPERTY('InstanceDefaultBackupPath')`.
   Se LocalDB non la indica, l’app usa la cartella temporanea dell’utente.
@@ -19,8 +28,9 @@ Per i file salvati dal PC l’app prova a creare, scrivere ed eliminare un file 
   Se le cartelle coincidono il file resta al suo posto. Se il trasferimento fallisce,
   il messaggio indica dove recuperare il backup verificato.
   Per un’istanza remota serve una cartella predefinita UNC accessibile dal PC.
-  In alternativa scegli **Backup diretto sul server (.bak)** e indica una cartella accessibile
+  In alternativa scegli **Backup diretto sul server (.bak)** e digita il percorso di una cartella accessibile
   al servizio SQL Server, ad esempio `D:\Backup` sul server o `\\archivio\backup` in rete.
+  In questa modalità **Sfoglia** è disabilitato.
   Con **Schema e dati (.bacpac)**, prima di avviare DacFx, l’app controlla `VIEW DEFINITION` sul database e `SELECT` su
   `sys.sql_expression_dependencies` e sulle tabelle utente visibili. Indica il primo permesso
   mancante. Restrizioni sulle singole colonne o permessi modificati durante il backup
@@ -48,5 +58,5 @@ Verifica periodicamente il ripristino in un ambiente separato.
 ## Prova
 
 Dalla radice esegui `dotnet run --project Desktop`, scegli SQLite e apri un file valido.
-Premi **Connetti**, scegli una cartella con **Sfoglia…** e premi **Crea backup**.
+Premi **Connetti**, scegli una cartella con **Sfoglia** e premi **Crea backup**.
 Disconnettiti e apri il nuovo file SQLite con la stessa procedura.

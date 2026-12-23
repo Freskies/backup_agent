@@ -12,7 +12,7 @@ internal static class BackupFile
 
 	public static void CheckDestination(string folder, Action<string>? report)
 	{
-		report?.Invoke("Verifica della cartella di destinazione…");
+		report?.Invoke("Verifica della cartella di destinazione");
 		if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(folder)) throw new IOException("Scegli una cartella accessibile.");
 		var temp = Path.Combine(folder, $".{Guid.NewGuid():N}.partial");
 		try
@@ -35,7 +35,7 @@ internal static class BackupFile
 		try
 		{
 			export(temp);
-			report?.Invoke("Verifica e salvataggio del file di backup…");
+			report?.Invoke("Verifica e salvataggio del file di backup");
 			if (new FileInfo(temp).Length == 0) throw new IOException("Il file di backup è vuoto.");
 			File.Move(temp, target);
 			return target;
