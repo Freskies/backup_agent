@@ -5,15 +5,23 @@ Il progetto referenzia Desktop. Una verifica fallita genera un’eccezione e un 
 diverso da zero. La cartella temporanea dei backup viene rimossa alla fine.
 
 Esegui dalla radice `dotnet run --project Tests`. Il test crea un database SQLite con WAL,
-produce due copie, modifica la sorgente e verifica che la prima copia conservi il dato originale.
-Il risultato atteso è `SQLite OK`.
+controlla la sequenza delle fasi, produce due copie, modifica la sorgente e verifica che la prima copia conservi il dato originale.
+Controlla anche il formato BAK predefinito e il passaggio a BACPAC e a PostgreSQL.
+Verifica lo spostamento del BAK, la coincidenza dei percorsi, la conservazione dei file
+in caso di conflitto e il controllo della destinazione prima della connessione.
+Verifica che `DatabaseFactory` restituisca il tipo previsto per ogni motore senza aprire connessioni.
+I risultati attesi sono `SQLite OK`, `Database factory OK`, `BAK move OK`, `BAK destination check OK` e `SQL format 
+selection OK`.
 
 Opzioni aggiuntive da passare dopo `--` al comando precedente
 
 - `--preview` genera `preview.png` nella cartella di compilazione dei test.
 - `--localdb` richiede un’istanza SQL Server LocalDB di prova chiamata `BackupAgentSmoke`.
-  Crea un database con nome casuale, ne controlla la visibilità, esporta e apre il BACPAC,
-  poi rimuove il database creato.
+  Crea un database con nome casuale, ne controlla la visibilità e verifica che il controllo
+  preliminare identifichi una tabella con permesso di lettura negato. Crea un BAK,
+  verifica lo spostamento nella cartella scelta e l’assenza della copia originale, elimina
+  il dato di prova e controlla che il ripristino lo recuperi. Esporta e apre il BACPAC,
+  controlla la segnalazione della tabella in corso e rimuove il database creato.
 - `--postgres` richiede un server di prova su `127.0.0.1:55483` con utente `backup_test`,
   password nella variabile `BACKUP_TEST_PASSWORD` e client PostgreSQL installati.
   Controlla l’elenco e la firma dell’archivio del database `postgres`.

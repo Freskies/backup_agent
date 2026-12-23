@@ -148,10 +148,21 @@
 			</Border>
 			<Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,16,0,0">
 				<StackPanel>
-					<TextBlock Text="2. Destinazione" Style="{StaticResource Heading}"/>
+					<DockPanel>
+						<ComboBox x:Name="SqlFormat" DockPanel.Dock="Right" Padding="8,4" SelectedIndex="0"
+							AutomationProperties.Name="Formato SQL Server" SelectionChanged="ChangeFormat">
+							<ComboBoxItem>Backup completo (.bak)</ComboBoxItem>
+							<ComboBoxItem>Schema e dati (.bacpac)</ComboBoxItem>
+							<ComboBoxItem>Backup diretto sul server (.bak)</ComboBoxItem>
+						</ComboBox>
+						<TextBlock Text="2. Destinazione" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+					</DockPanel>
 					<DockPanel Margin="0,14,0,12">
 						<Button x:Name="Browse" DockPanel.Dock="Right" Click="PickFolder" Background="#EAF0FF" Foreground="#244FC5" Margin="10,0,0,0">Sfoglia…</Button>
-						<TextBox x:Name="Folder" IsReadOnly="True" Text="Scegli una cartella sul PC" Foreground="#52627A" Background="#F8FAFD"/>
+						<Grid>
+							<TextBox x:Name="ServerFolder" AutomationProperties.Name="Cartella sul server" TextChanged="ChangeServerFolder"/>
+							<TextBox x:Name="Folder" IsReadOnly="True" Text="Scegli una cartella sul PC" Foreground="#52627A" Background="#F8FAFD"/>
+						</Grid>
 					</DockPanel>
 					<TextBlock x:Name="Format" TextWrapping="Wrap" Foreground="#52627A" FontSize="13"/>
 				</StackPanel>

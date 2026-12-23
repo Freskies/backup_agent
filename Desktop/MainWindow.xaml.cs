@@ -1,15 +1,20 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
+using BackupAgent.Databases;
 using Microsoft.Win32;
 
 namespace BackupAgent;
 
 public partial class MainWindow
 {
-	private Database? _database;
-	private string? _destination;
+	private IDatabase? _database;
+	private string? _localFolder;
+	private bool Direct => Current == Engine.SqlServer && SqlFormat.SelectedIndex == 2;
+	private string? Destination => Direct ? ServerFolder.Text.Trim() : _localFolder;
 	private bool _busy;
 	private Engine Current => (Engine)Provider.SelectedIndex;
 
@@ -28,7 +33,6 @@ public partial class MainWindow
 		{
 			if (!_busy) return;
 			e.Cancel = true;
-			Message("Attendi la fine dell’operazione prima di chiudere.");
 		};
 	}
 
@@ -45,14 +49,32 @@ public partial class MainWindow
 		Trust.IsChecked = false;
 		Username.Clear();
 		ChangeLogin(sender, e);
+		SqlFormat.Visibility = sql ? Visibility.Visible : Visibility.Collapsed;
+		ChangeFormat(sender, e);
+		Message("Imposta la connessione per iniziare.");
+	}
+
+	private void ChangeFormat(object sender, SelectionChangedEventArgs e)
+	{
+		if (ServerFolder == null) return;
+		ServerFolder.Visibility = Direct ? Visibility.Visible : Visibility.Collapsed;
+		Folder.Visibility = Direct ? Visibility.Collapsed : Visibility.Visible;
 		Format.Text = Current switch
 		{
+			Engine.SqlServer when Direct => "BAK · Indica una cartella scrivibile da SQL Server sul server o in rete. Sfoglia mostra le cartelle di questo PC.",
+			Engine.SqlServer when SqlFormat.SelectedIndex == 0 => "BAK · SQL Server crea e verifica il backup nella cartella predefinita. L’app lo sposta nella cartella scelta con Sfoglia.",
 			Engine.SqlServer => "BACPAC · Esporta schema e dati. Per una copia coerente sospendi le scritture. Non include il log né le impostazioni del server.",
 			Engine.PostgreSql => "DUMP · Archivio PostgreSQL da ripristinare con pg_restore.",
 			Engine.Sqlite => "SQLITE · Copia del database con verifica di integrità.",
 			_ => "SQL · Schema e dati. Sospendi le modifiche allo schema e le scritture sulle tabelle non transazionali."
 		};
-		Message("Imposta la connessione per iniziare.");
+		SelectionChangedHandler(sender, e);
+	}
+
+	private void ChangeServerFolder(object sender, TextChangedEventArgs e)
+	{
+		if (Names.SelectedItem != null) UpdateDestinationMessage();
+		UpdateControls();
 	}
 
 	private void ChangeLogin(object sender, RoutedEventArgs e)
@@ -72,8 +94,8 @@ public partial class MainWindow
 	{
 		var picker = new OpenFolderDialog { Title = "Scegli dove salvare il backup" };
 		if (picker.ShowDialog(this) != true) return;
-		_destination = Folder.Text = picker.FolderName;
-		Folder.ToolTip = _destination;
+		if (Direct) ServerFolder.Text = picker.FolderName;
+		else Folder.ToolTip = _localFolder = Folder.Text = picker.FolderName;
 		if (Names.SelectedItem != null) Message("Pronto per il backup.");
 		UpdateControls();
 	}
@@ -91,11 +113,12 @@ public partial class MainWindow
 		Settings.IsEnabled = !_busy && !connected;
 		Browse.IsEnabled = Names.IsEnabled = Connect.IsEnabled = !_busy;
 		Connect.Content = connected ? "Disconnetti" : "Connetti";
-		State.Text = connected ? "●   Connesso" : "●   Disconnesso";
+		State.Text = connected ? "●   Connesso" : _busy ? "●   Connessione…" : "●   Disconnesso";
 		State.Foreground = connected ? Brushes.DarkGreen : Brushes.SlateGray;
 		Badge.Background = connected ? Brushes.Honeydew : new SolidColorBrush(Color.FromRgb(229, 235, 244));
 		Refresh.IsEnabled = connected && !_busy;
-		Start.IsEnabled = connected && !_busy && Names.SelectedItem != null && _destination != null;
+		SqlFormat.IsEnabled = ServerFolder.IsEnabled = !_busy;
+		Start.IsEnabled = connected && !_busy && Names.SelectedItem != null && !string.IsNullOrWhiteSpace(Destination);
 		Empty.Visibility = Names.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 		Hint.Text = connected ? "Verifica i permessi o aggiorna l’elenco." : "Connettiti per vedere i database disponibili.";
 		Progress.IsIndeterminate = _busy;
@@ -104,14 +127,17 @@ public partial class MainWindow
 
 	private void SelectionChangedHandler(object sender, SelectionChangedEventArgs e)
 	{
-		if (Names.SelectedItem != null)
-			Message(_destination == null ? "Scegli la cartella di destinazione." : "Pronto per il backup.");
+		if (Names.SelectedItem != null) UpdateDestinationMessage();
 		UpdateControls();
 	}
+
+	private void UpdateDestinationMessage() =>
+		Message(string.IsNullOrWhiteSpace(Destination) ? "Scegli la cartella di destinazione." : "Pronto per il backup.");
 
 	private void Disconnect()
 	{
 		_database = null;
+		ServerFolder.Clear();
 		Secret.Clear();
 		Names.ItemsSource = null;
 		UpdateControls();
@@ -134,7 +160,7 @@ public partial class MainWindow
 				Message("Controlla i campi della connessione e la porta.", true);
 				return;
 			}
-			var client = new Database(Current, Host.Text.Trim(), Port.Text.Trim(), Username.Text.Trim(),
+			var client = DatabaseFactory.Create(Current, Host.Text.Trim(), Port.Text.Trim(), Username.Text.Trim(),
 				Secret.Password, WindowsLogin.IsChecked == true, Trust.IsChecked == true);
 			await LoadNames(client);
 		}
@@ -156,25 +182,37 @@ public partial class MainWindow
 		}
 	}
 
-	private async Task LoadNames(Database client)
+	private async Task<T> RunOperation<T>(Func<Action<string>, T> operation)
 	{
+		var elapsed = Stopwatch.StartNew();
+		var stage = "Preparazione…";
+		var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+		timer.Tick += (_, _) => Message($"{elapsed.Elapsed:hh\\:mm\\:ss} · {Volatile.Read(ref stage)}");
 		try
 		{
 			_busy = true;
 			UpdateControls();
-			Message("Connessione in corso…");
-			var names = await Task.Run(client.List);
-			_database = client;
-			Secret.Clear();
-			Names.ItemsSource = names;
-			Message($"Database disponibili: {names.Length}");
-			if (names.Length == 1) Names.SelectedIndex = 0;
+			Message(stage);
+			timer.Start();
+			return await Task.Run(() => operation(text => Volatile.Write(ref stage, text)));
 		}
 		finally
 		{
+			timer.Stop();
 			_busy = false;
 			UpdateControls();
 		}
+	}
+
+	private async Task LoadNames(IDatabase client)
+	{
+		var names = await RunOperation(client.List);
+		_database = client;
+		Secret.Clear();
+		Names.ItemsSource = names;
+		Message($"Database disponibili: {names.Length}");
+		if (names.Length == 1) Names.SelectedIndex = 0;
+		UpdateControls();
 	}
 
 	private void HandleConnectionError(Exception ex)
@@ -189,22 +227,18 @@ public partial class MainWindow
 	{
 		try
 		{
-			if (_database is not { } client || _destination is not { } folder || Names.SelectedItem is not string name) return;
-			_busy = true;
-			UpdateControls();
-			Message("Backup in corso… Attendi il completamento.");
-			var path = await Task.Run(() => client.Backup(name, folder));
+			if (_database is not { } client || Destination is not { } folder || Names.SelectedItem is not string name) return;
+			if (client is SqlServerDatabase sql)
+				sql.Format = Direct ? SqlBackupFormat.ServerBak :
+					SqlFormat.SelectedIndex == 0 ? SqlBackupFormat.Bak : SqlBackupFormat.Bacpac;
+			var path = await RunOperation(report => client.Backup(name, folder, report));
 			Message("Backup completato.");
-			MessageBox.Show(this, $"Backup completato in\n{path}", "Backup Agent", MessageBoxButton.OK, MessageBoxImage.Information);
+			var location = Direct ? "Backup verificato sul server" : "Backup completato in";
+			MessageBox.Show(this, $"{location}\n{path}", "Backup Agent", MessageBoxButton.OK, MessageBoxImage.Information);
 		}
 		catch (Exception ex)
 		{
 			Message(ex is IOException ? ex.Message : "Backup non riuscito. Controlla permessi, spazio disponibile e accesso al database.", true);
-		}
-		finally
-		{
-			_busy = false;
-			UpdateControls();
 		}
 	}
 }
