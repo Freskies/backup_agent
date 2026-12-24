@@ -1,0 +1,15 @@
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Backup Agent",
+			"type": "coreclr",
+			"request": "launch",
+			"preLaunchTask": "build",
+			"program": "${workspaceFolder}/Desktop/bin/Debug/net10.0-windows/BackupAgent.exe",
+			"cwd": "${workspaceFolder}/Desktop",
+			"console": "internalConsole",
+			"stopAtEntry": false
+		}
+	]
+}
