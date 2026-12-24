@@ -33,10 +33,45 @@ internal sealed record ScheduledBackup(long Id, string Name, BackupSettings? Set
 		$"{Settings.Connection.Engine} · {Settings.Database} · {Settings.Connection.Host}";
 	public string Interval => Minutes % 1440 == 0 ? $"{Minutes / 1440} g" :
 		Minutes % 60 == 0 ? $"{Minutes / 60} h" : $"{Minutes} min";
-	public string NextRun => Enabled ? Next.ToLocalTime().ToString("g", CultureInfo.InvariantCulture) : "In pausa";
+	public string NextRun => Enabled ? Next.ToLocalTime().ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture) : "In pausa";
 	public string Details => Settings == null ? "" :
 		$"{Settings.Folder}\n{(Settings.Connection.Engine == Engine.SqlServer ? Settings.Format + " · " : "")}" +
 		(Settings.PublicKey == null ? "Senza cifratura" : $"Chiave pubblica · {Settings.PublicKey}");
+}
+
+internal static class Schedule
+{
+	public static DateTime First(DateTime now, TimeOnly time, TimeZoneInfo zone)
+	{
+		var today = TimeZoneInfo.ConvertTimeFromUtc(now, zone).Date;
+		return FindFuture(today + time.ToTimeSpan(), now, 1, zone);
+	}
+
+	public static DateTime Next(DateTime due, DateTime end, int minutes, TimeZoneInfo zone)
+	{
+		if (minutes % 1440 == 0)
+		{
+			var days = minutes / 1440;
+			return FindFuture(TimeZoneInfo.ConvertTimeFromUtc(due, zone).AddDays(days), end, days, zone);
+		}
+
+		var interval = TimeSpan.FromMinutes(minutes).Ticks;
+		return due.AddTicks((Math.Max(0, (end - due).Ticks) / interval + 1) * interval);
+	}
+
+	private static DateTime FindFuture(DateTime local, DateTime after, int days, TimeZoneInfo zone)
+	{
+		local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
+		while (true)
+		{
+			if (!zone.IsInvalidTime(local))
+			{
+				var utc = TimeZoneInfo.ConvertTimeToUtc(local, zone);
+				if (utc > after) return utc;
+			}
+			local = local.AddDays(days);
+		}
+	}
 }
 
 internal sealed class TaskStore(string path)
@@ -78,13 +113,13 @@ internal sealed class TaskStore(string path)
 		command.ExecuteNonQuery();
 	}
 
-	public void Add(string name, BackupSettings settings, int minutes, DateTime now)
+	public void Add(string name, BackupSettings settings, int minutes, DateTime firstUtc)
 	{
 		if (string.IsNullOrWhiteSpace(name) || minutes is < 1 or > 525600)
 			throw new ArgumentException("Indica un nome e un intervallo da un minuto a 365 giorni.");
 		var data = ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(settings), null, DataProtectionScope.LocalMachine);
 		Execute("INSERT INTO tasks(name, settings, minutes, due) VALUES ($name, $data, $minutes, $due)",
-			("$name", name.Trim()), ("$data", data), ("$minutes", minutes), ("$due", now.AddMinutes(minutes).Ticks));
+			("$name", name.Trim()), ("$data", data), ("$minutes", minutes), ("$due", firstUtc.Ticks));
 	}
 
 	public void Delete(long id) => Execute("DELETE FROM tasks WHERE id=$id", ("$id", id));
@@ -135,7 +170,8 @@ internal sealed class TaskStore(string path)
 		}
 		var end = clock.GetUtcNow().UtcDateTime;
 		Execute("UPDATE tasks SET due=$due, result=$result WHERE id=$id", ("$id", task.Id),
-			("$due", end.AddMinutes(task.Minutes).Ticks), ("$result", $"{end.ToLocalTime():g} · {result}"));
+			("$due", Schedule.Next(task.Next, end, task.Minutes, clock.LocalTimeZone).Ticks),
+			("$result", $"{end.ToLocalTime():g} · {result}"));
 		return true;
 	}
 }

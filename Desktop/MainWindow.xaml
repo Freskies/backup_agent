@@ -74,7 +74,7 @@
 				<MenuItem Header="Genera chiavi" Click="GenerateKeys"/>
 			</MenuItem>
 		</Menu>
-		<Border Grid.Row="1" Background="#12233F" Padding="26,30">
+		<Border Grid.Row="1" Grid.Column="0" Background="#12233F" Padding="26,30">
 			<DockPanel>
 				<StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,28">
 					<Border Background="#386BF5" Width="42" Height="42" CornerRadius="12">

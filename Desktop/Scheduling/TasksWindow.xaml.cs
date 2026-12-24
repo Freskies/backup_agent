@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.ServiceProcess;
 using System.Windows;
 using System.Windows.Controls;
@@ -19,6 +20,8 @@ internal partial class TasksWindow
 		else
 		{
 			TaskName.Text = settings.Database;
+			StartTime.Text = DateTime.Now.AddMinutes(5).ToString("HH:mm", CultureInfo.InvariantCulture);
+			Hint.Visibility = Visibility.Collapsed;
 			Summary.Text = $"{settings.Database} → {settings.Folder}" +
 				(settings.PublicKey == null ? "" : $" · Cifrato con {settings.PublicKey}");
 		}
@@ -27,7 +30,7 @@ internal partial class TasksWindow
 
 	private void UpdateList(Action? change = null)
 	{
-		Install.IsEnabled = Editor.IsEnabled = Toggle.IsEnabled = Remove.IsEnabled = false;
+		Install.IsEnabled = Save.IsEnabled = Toggle.IsEnabled = Remove.IsEnabled = false;
 		try
 		{
 			if (!TaskElevation.IsAdministrator())
@@ -36,14 +39,17 @@ internal partial class TasksWindow
 				return;
 			}
 			var status = ServiceSetup.Status();
-			Install.IsEnabled = status is null or ServiceControllerStatus.Stopped;
+			var canStart = status is null or ServiceControllerStatus.Stopped;
+			Install.IsEnabled = canStart;
 			Install.Content = status == null ? "Installa e avvia servizio" : "Avvia servizio";
+			Install.Visibility = status == ServiceControllerStatus.Running ? Visibility.Collapsed : Visibility.Visible;
+			Save.Content = status == null ? "Installa e salva" : canStart ? "Avvia e salva" : "Salva task";
+			Save.IsEnabled = canStart || status == ServiceControllerStatus.Running;
 			if (status == null)
 			{
-				ServiceState.Text = "Installa il servizio per pianificare i backup anche con l’app chiusa.";
+				ServiceState.Text = "L’installazione copia Backup Agent in Program Files e avvia il servizio Windows.";
 				return;
 			}
-			Editor.IsEnabled = true;
 			change?.Invoke();
 			var id = (Tasks.SelectedItem as ScheduledBackup)?.Id;
 			var items = _store.List();
@@ -52,7 +58,7 @@ internal partial class TasksWindow
 			UpdateButtons();
 			ServiceState.Text = status == ServiceControllerStatus.Running
 				? $"Servizio attivo · {items.Count} task"
-				: "Servizio inattivo. Avvia BackupAgent da Servizi di Windows.";
+				: "Servizio inattivo. Premi Avvia servizio o aggiorna lo stato.";
 		}
 		catch (ArgumentException ex)
 		{
@@ -62,22 +68,27 @@ internal partial class TasksWindow
 		catch (Exception)
 		{
 			ServiceState.Text = "Impossibile accedere ai task. Verifica installazione e permessi, poi premi Aggiorna.";
-			Editor.IsEnabled = Toggle.IsEnabled = Remove.IsEnabled = false;
+			Save.IsEnabled = Toggle.IsEnabled = Remove.IsEnabled = false;
 		}
 	}
 
-	private async void StartService(object sender, RoutedEventArgs e)
+	private async void StartService(object sender, RoutedEventArgs e) => await EnsureService();
+
+	private async Task<bool> EnsureService()
 	{
 		IsEnabled = false;
+		ServiceState.Text = "Preparazione e avvio del servizio in corso…";
 		try
 		{
 			await Task.Run(ServiceSetup.InstallOrStart);
 			UpdateList();
+			return true;
 		}
 		catch (Exception ex)
 		{
-			ServiceState.Text = ex is System.IO.IOException ? ex.Message :
-				"Avvio non riuscito. Controlla i permessi e il registro eventi di Windows.";
+			UpdateList();
+			ServiceState.Text = $"Impossibile avviare il servizio. {ex.GetBaseException().Message}";
+			return false;
 		}
 		finally
 		{
@@ -95,19 +106,38 @@ internal partial class TasksWindow
 		Toggle.Content = Tasks.SelectedItem is ScheduledBackup { Enabled: false } ? "Riprendi" : "Pausa";
 	}
 
-	private void AddTask(object sender, RoutedEventArgs e)
+	private bool ReadTime(out TimeOnly time) => TimeOnly.TryParseExact(StartTime.Text.Trim(),
+		"H:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
+
+	private void PreviewTime(object sender, TextChangedEventArgs e)
+	{
+		Preview.Text = ReadTime(out var time)
+			? "Primo avvio previsto il " + Schedule.First(DateTime.UtcNow, time, TimeZoneInfo.Local)
+				.ToLocalTime().ToString("dd/MM/yyyy 'alle' HH:mm", CultureInfo.InvariantCulture)
+			: "Inserisci l’ora in formato HH:mm, ad esempio 22:30.";
+	}
+
+	private async void AddTask(object sender, RoutedEventArgs e)
 	{
 		if (_settings == null) return;
+		if (!ReadTime(out var time) || string.IsNullOrWhiteSpace(TaskName.Text))
+		{
+			MessageBox.Show(this, "Inserisci il nome e un’ora valida, ad esempio 22:30.", Title);
+			return;
+		}
 		var factor = Unit.SelectedIndex switch { 0 => 1, 1 => 60, _ => 1440 };
 		if (!int.TryParse(Amount.Text, out var value) || value < 1 || value > 525600 / factor)
 		{
 			MessageBox.Show(this, "Inserisci un intervallo intero da un minuto a 365 giorni.", Title);
 			return;
 		}
+		var first = Schedule.First(DateTime.UtcNow, time, TimeZoneInfo.Local);
+		if (Install.IsEnabled && !await EnsureService()) return;
 		UpdateList(() =>
 		{
-			_store.Add(TaskName.Text, _settings, value * factor, DateTime.UtcNow);
+			_store.Add(TaskName.Text, _settings, value * factor, first);
 			Editor.Visibility = Visibility.Collapsed;
+			Hint.Visibility = Visibility.Visible;
 		});
 	}
 

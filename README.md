@@ -25,9 +25,9 @@ Per cambiare server premi **Disconnetti**.
 Per eseguire backup anche con l’app chiusa, segui la [guida al servizio Windows](Desktop/Scheduling/README.md).
 Avvia Backup Agent normalmente. Windows chiede i privilegi di amministratore quando apri
 **Pianificazione → Task pianificati** o premi **Pianifica**. Dalla lista dei task puoi
-installare e avviare il servizio usando la versione pubblicata in `%ProgramFiles%\BackupAgent`.
-Dopo aver scelto database e destinazione, premi **Pianifica** e salva un task con nome
-e intervallo in minuti, ore o giorni. Il valore predefinito è un giorno.
+installare e avviare il servizio anche da Rider. L’app copia i file in `%ProgramFiles%\BackupAgent`.
+Dopo aver scelto database e destinazione, premi **Pianifica**, imposta nome, ora locale
+e intervallo in minuti, ore o giorni. Premi **Installa e salva** al primo utilizzo.
 
 La cifratura è facoltativa e funziona offline. Sul PC del cliente usa **Strumenti → Genera chiavi**
 e custodisci la chiave privata e la password separatamente. Sul PC di backup seleziona

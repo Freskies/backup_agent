@@ -21,7 +21,7 @@
 			<StackPanel>
 				<TextBlock x:Name="Summary" Foreground="White" TextWrapping="Wrap"/>
 				<DockPanel Margin="0,12,0,0">
-					<Button DockPanel.Dock="Right" Click="AddTask" Background="#305DE0" Foreground="White">Salva task</Button>
+					<Button DockPanel.Dock="Right" x:Name="Save" Click="AddTask" Background="#305DE0" Foreground="White">Salva task</Button>
 					<ComboBox DockPanel.Dock="Right" x:Name="Unit" SelectedIndex="2" Width="100" Padding="8,6" AutomationProperties.Name="Unità">
 						<ComboBoxItem>minuti</ComboBoxItem>
 						<ComboBoxItem>ore</ComboBoxItem>
@@ -29,11 +29,17 @@
 					</ComboBox>
 					<TextBox DockPanel.Dock="Right" x:Name="Amount" Text="1" Width="75" Padding="8,6" AutomationProperties.Name="Intervallo"/>
 					<TextBlock DockPanel.Dock="Right" Text="Ripeti ogni" Foreground="White" VerticalAlignment="Center" Margin="16,0,8,0"/>
+					<TextBox DockPanel.Dock="Right" x:Name="StartTime" Width="72" Padding="8,6" MaxLength="5"
+						AutomationProperties.Name="Ora di avvio in ore e minuti" TextChanged="PreviewTime"/>
+					<TextBlock DockPanel.Dock="Right" Text="Ora" Foreground="White" VerticalAlignment="Center" Margin="16,0,8,0"/>
 					<TextBlock Text="Nome" VerticalAlignment="Center" Foreground="White" Margin="0,0,8,0"/>
 					<TextBox x:Name="TaskName" Padding="8,6" AutomationProperties.Name="Nome task"/>
 				</DockPanel>
-				<TextBlock Foreground="#D9E3F8" Margin="0,10,0,0" TextWrapping="Wrap"
-					Text="Prima esecuzione dopo l’intervallo scelto. Le credenziali vengono protette da Windows. L’autenticazione Windows usa l’account del servizio."/>
+				<TextBlock x:Name="Preview" Foreground="White" Margin="0,10,0,0"/>
+				<TextBlock Foreground="#D9E3F8" Margin="0,4,0,0" TextWrapping="Wrap"
+					Text="Windows protegge le credenziali. Con l’autenticazione Windows, il servizio usa NT SERVICE\BackupAgent."/>
+				<TextBlock Foreground="#D9E3F8" TextWrapping="Wrap"
+					Text="Per i backup locali, concedi a NT SERVICE\BackupAgent il permesso di modifica sulla cartella di destinazione."/>
 			</StackPanel>
 		</Border>
 		<StackPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
@@ -42,7 +48,7 @@
 			<DockPanel>
 				<Button DockPanel.Dock="Right" Click="RemoveTask" x:Name="Remove">Elimina</Button>
 				<Button DockPanel.Dock="Right" Click="ToggleTask" x:Name="Toggle">Pausa</Button>
-				<TextBlock Text="Per aggiungere un task seleziona un database e una destinazione, poi premi Pianifica." TextWrapping="Wrap" VerticalAlignment="Center"/>
+				<TextBlock x:Name="Hint" Text="Per aggiungere un task seleziona un database e una destinazione, poi premi Pianifica." TextWrapping="Wrap" VerticalAlignment="Center"/>
 			</DockPanel>
 		</StackPanel>
 		<DataGrid x:Name="Tasks" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
