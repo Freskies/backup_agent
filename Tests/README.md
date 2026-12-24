@@ -12,7 +12,9 @@ database e destinazione nella finestra dei task.
 
 Con un orologio simulato, `CheckSchedule`
 verifica persistenza, protezione delle credenziali, pausa, ripresa, errore, recupero di una
-scadenza, ripetizione ed eliminazione. Attendi `Scheduled backups OK`. La prova non installa
+scadenza, ripetizione ed eliminazione. Controlla anche l’anteprima dell’ora, il cambio
+all’ora legale e la copia del servizio in una cartella temporanea.
+Attendi `Scheduled backups OK`. La prova non installa
 il servizio. Per verificarlo segui la [guida alla pianificazione](../Desktop/Scheduling/README.md).
 Il test crea un database SQLite con WAL,
 controlla la sequenza delle fasi, produce due copie, modifica la sorgente e verifica che la prima copia conservi il dato originale.

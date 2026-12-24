@@ -27,37 +27,38 @@ public partial class MainWindow
 	public static void Main(string[] args)
 	{
 		SQLitePCL.Batteries_V2.Init();
-		if (args is ["--service"])
+		switch (args)
 		{
-			ServiceBase.Run(new BackupService());
-			return;
-		}
-		if (args is [TaskElevation.Argument, ..])
-		{
-			if (!TaskElevation.IsAdministrator())
-			{
+			case ["--service"]:
+				ServiceBase.Run(new BackupService());
+				return;
+			case [TaskElevation.Argument, ..] when !TaskElevation.IsAdministrator():
 				MessageBox.Show("Servono i privilegi di amministratore per gestire i task.", "Backup Agent");
 				return;
-			}
-			BackupSettings? settings;
-			try
+			case [TaskElevation.Argument, ..]:
 			{
-				settings = args switch
+				BackupSettings? settings;
+				try
 				{
-					[_, var token] => TaskElevation.ReceiveAsync(token).GetAwaiter().GetResult(),
-					[_] => null,
-					_ => throw new ArgumentException()
-				};
-			}
-			catch (Exception)
-			{
-				MessageBox.Show("Impossibile ricevere la configurazione. Premi di nuovo Pianifica.", "Backup Agent");
+					settings = args switch
+					{
+						[_, var token] => TaskElevation.ReceiveAsync(token).GetAwaiter().GetResult(),
+						[_] => null,
+						_ => throw new ArgumentException("Expected at most one task elevation token.", nameof(args))
+					};
+				}
+				catch (Exception)
+				{
+					MessageBox.Show("Impossibile ricevere la configurazione. Premi di nuovo Pianifica.", "Backup Agent");
+					return;
+				}
+				new Application().Run(new TasksWindow(null, settings));
 				return;
 			}
-			new Application().Run(new TasksWindow(null, settings));
-			return;
+			default:
+				new Application().Run(new MainWindow());
+				break;
 		}
-		new Application().Run(new MainWindow());
 	}
 
 	public MainWindow()
@@ -71,27 +72,39 @@ public partial class MainWindow
 		};
 	}
 
-	private void ChangeEngine(object sender, SelectionChangedEventArgs e)
+	private async void ChangeEngine(object sender, SelectionChangedEventArgs e)
 	{
-		var sql = Current == Engine.SqlServer;
-		var file = Current == Engine.Sqlite;
-		HostLabel.Content = file ? "Percorso del file" : "Server";
-		Host.Text = "";
-		ChooseFile.Visibility = file ? Visibility.Visible : Visibility.Collapsed;
-		PortSection.Visibility = sql || file ? Visibility.Collapsed : Visibility.Visible;
-		Port.Text = Current == Engine.PostgreSql ? "5432" : "3306";
-		WindowsLogin.Visibility = Trust.Visibility = sql ? Visibility.Visible : Visibility.Collapsed;
-		Trust.IsChecked = false;
-		Username.Clear();
-		ChangeLogin(sender, e);
-		SqlFormat.Visibility = sql ? Visibility.Visible : Visibility.Collapsed;
-		ChangeFormat(sender, e);
-		FindInstances();
+		try
+		{
+			var sql = Current == Engine.SqlServer;
+			var file = Current == Engine.Sqlite;
+			HostLabel.Content = file ? "Percorso del file" : "Server";
+			Host.Text = "";
+			ChooseFile.Visibility = file ? Visibility.Visible : Visibility.Collapsed;
+			PortSection.Visibility = sql || file ? Visibility.Collapsed : Visibility.Visible;
+			Port.Text = Current == Engine.PostgreSql ? "5432" : "3306";
+			WindowsLogin.Visibility = Trust.Visibility = sql ? Visibility.Visible : Visibility.Collapsed;
+			Trust.IsChecked = false;
+			Username.Clear();
+			ChangeLogin(sender, e);
+			SqlFormat.Visibility = sql ? Visibility.Visible : Visibility.Collapsed;
+			ChangeFormat(sender, e);
+			await FindInstancesAsync();
+		}
+		catch (Exception)
+		{
+			Message("Impossibile aggiornare la configurazione. Seleziona di nuovo il motore o inserisci il server a mano.");
+		}
 	}
 
-	private async void FindInstances()
+	private async Task FindInstancesAsync()
 	{
-		_search?.Cancel();
+		if (_search is { } previous)
+		{
+			await previous.CancelAsync();
+			if (_search != previous) return;
+			_search = null;
+		}
 		Host.ItemsSource = null;
 		var engine = Current;
 		if (engine == Engine.Sqlite)
@@ -108,7 +121,7 @@ public partial class MainWindow
 			{
 				found.AddRange(await Task.Run(InstanceDiscovery.FindSqlServerLocal, token));
 				var partial = found.ToArray();
-				_ = Dispatcher.InvokeAsync(() => ShowInstances(token, partial, "Ricerca in rete in corso…"));
+				await Dispatcher.InvokeAsync(() => ShowInstances(partial, "Ricerca in rete in corso…", token));
 				var network = await InstanceDiscovery.FindSqlServerNetworkAsync(token);
 				found.AddRange(network.Where(host => !found.Contains(host, StringComparer.OrdinalIgnoreCase)));
 			}
@@ -126,10 +139,10 @@ public partial class MainWindow
 			// An unexpected failure only means fewer results: the server can still be typed by hand.
 		}
 		var result = found.ToArray();
-		_ = Dispatcher.InvokeAsync(() => ShowInstances(token, result, null));
+		await Dispatcher.InvokeAsync(() => ShowInstances(result, null, token));
 	}
 
-	private void ShowInstances(CancellationToken token, string[] found, string? pending)
+	private void ShowInstances(string[] found, string? pending, CancellationToken token)
 	{
 		if (token.IsCancellationRequested) return;
 		var typed = Host.Text;
@@ -376,29 +389,43 @@ public partial class MainWindow
 		}
 	}
 
-	private void ShowTasks(object sender, RoutedEventArgs e) => OpenTasks(null);
-
-	private void Schedule(object sender, RoutedEventArgs e)
+	private async void ShowTasks(object sender, RoutedEventArgs e)
 	{
-		if (ReadSettings() is { } settings) OpenTasks(settings);
-	}
-
-	private async void OpenTasks(BackupSettings? settings)
-	{
-		if (TaskElevation.IsAdministrator())
-		{
-			new TasksWindow(this, settings).ShowDialog();
-			return;
-		}
-		IsEnabled = false;
 		try
 		{
-			if (!await TaskElevation.LaunchAsync(settings, Process.Start))
-				Message("Richiesta di amministratore annullata.");
+			await OpenTasksAsync(null);
 		}
 		catch (Exception)
 		{
 			Message("Impossibile aprire la pianificazione con i privilegi di amministratore.", true);
+		}
+	}
+
+	private async void Schedule(object sender, RoutedEventArgs e)
+	{
+		try
+		{
+			if (ReadSettings() is { } settings) await OpenTasksAsync(settings);
+		}
+		catch (Exception)
+		{
+			Message("Impossibile avviare la pianificazione. Verifica le impostazioni del backup e i privilegi di amministratore.", true);
+		}
+	}
+
+	private async Task OpenTasksAsync(BackupSettings? settings)
+	{
+		try
+		{
+			if (TaskElevation.IsAdministrator())
+			{
+				new TasksWindow(this, settings).ShowDialog();
+				return;
+			}
+
+			IsEnabled = false;
+			if (!await TaskElevation.LaunchAsync(settings, Process.Start))
+				Message("Richiesta di amministratore annullata.");
 		}
 		finally
 		{

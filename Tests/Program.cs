@@ -210,16 +210,41 @@ internal static class Program
 
 	private static void CheckSchedule(string folder, string source, string name)
 	{
-		var clock = new TestClock();
+		var clock = new TestClock { Now = new DateTimeOffset(2026, 1, 10, 12, 0, 0, TimeSpan.Zero) };
+		var now = clock.Now.UtcDateTime;
+		if (Schedule.First(now, new TimeOnly(12, 30), TimeZoneInfo.Utc) != now.AddMinutes(30) ||
+			Schedule.First(now, new TimeOnly(11, 0), TimeZoneInfo.Utc) != now.AddHours(23) ||
+			Schedule.Next(now, now.AddMinutes(32), 15, TimeZoneInfo.Utc) != now.AddMinutes(45))
+			throw new Exception("Invalid schedule alignment");
+		var zone = TimeZoneInfo.FindSystemTimeZoneById("W. Europe Standard Time");
+		var before = new DateTime(2026, 3, 28, 8, 0, 0, DateTimeKind.Utc);
+		if (Schedule.Next(before, before.AddMinutes(5), 1440, zone) != before.AddHours(23))
+			throw new Exception("Daily backup changed local time");
+		var service = Path.Combine(folder, "service");
+		ServiceSetup.CopyApplication(AppContext.BaseDirectory, service);
+		if (!File.Exists(Path.Combine(service, "BackupAgent.exe")) ||
+			!File.Exists(Path.Combine(service, "BackupAgent.deps.json")) ||
+			!File.Exists(Path.Combine(service, "BackupAgent.runtimeconfig.json")) ||
+			!Directory.EnumerateFiles(service, "System.ServiceProcess.ServiceController.dll", SearchOption.AllDirectories).Any() ||
+			!File.Exists(Path.Combine(service, "Microsoft.Data.Sqlite.dll")) ||
+			File.Exists(Path.Combine(service, "BackupAgent.Tests.exe")))
+			throw new Exception("Invalid service deployment");
 		var path = Path.Combine(folder, "tasks.db");
 		var store = new TaskStore(path);
 		var destination = Directory.CreateDirectory(Path.Combine(folder, "scheduled")).FullName;
 		var connection = new ConnectionSettings(Engine.Sqlite, source, "", "", "test-secret", false, false);
 		var settings = new BackupSettings(connection, name, destination, SqlBackupFormat.Bak, null);
+		var editor = new TasksWindow(null, settings);
+		editor.StartTime.Text = "24:01";
+		if (!editor.Preview.Text.Contains("HH:mm")) throw new Exception("Invalid time accepted");
+		editor.StartTime.Text = "08:05";
+		if (!editor.Preview.Text.Contains("08:05") || !editor.Amount.IsEnabled || !editor.StartTime.IsEnabled)
+			throw new Exception("Schedule editor unavailable");
+		editor.Close();
 		Task.Run(() => CheckElevation(settings)).GetAwaiter().GetResult();
-		store.Add("Daily", settings, 1440, clock.Now.UtcDateTime);
+		store.Add("Daily", settings, 1440, now.AddMinutes(30));
 		store.Add("Missing", settings with { Connection = connection with { Host = source + ".missing" } },
-			60, clock.Now.UtcDateTime);
+			60, now.AddHours(1));
 		store = new TaskStore(path);
 		var daily = store.List().Single(t => t.Name == "Daily");
 		if (daily.Settings != settings || store.RunNext(clock) || File.ReadAllText(path).Contains("test-secret"))
@@ -232,7 +257,7 @@ internal static class Program
 		if (!store.RunNext(clock) || store.RunNext(clock) || Directory.GetFiles(destination, "*.sqlite").Length != 1)
 			throw new Exception("Invalid catch-up");
 		store.Delete(store.List().Single(t => t.Name == "Missing").Id);
-		if (store.List().Single().Next != clock.Now.UtcDateTime.AddDays(1)) throw new Exception("Invalid next run");
+		if (store.List().Single().Next != clock.Now.UtcDateTime.AddMinutes(30)) throw new Exception("Invalid next run");
 		clock.Now = clock.Now.AddDays(1);
 		if (!store.RunNext(clock) || Directory.GetFiles(destination, "*.sqlite").Length != 2)
 			throw new Exception("Missing second scheduled backup");

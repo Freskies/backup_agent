@@ -26,13 +26,41 @@ internal static class ServiceSetup
 		}
 	}
 
+	internal static void CopyApplication(string source, string destination)
+	{
+		var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+		CopyDirectory(new DirectoryInfo(source), destination, true);
+
+		void CopyDirectory(DirectoryInfo input, string output, bool top)
+		{
+			if ((Directory.CreateDirectory(output).Attributes & FileAttributes.ReparsePoint) != 0)
+				throw new IOException("La cartella del servizio non può essere un collegamento.");
+			foreach (var file in input.EnumerateFiles("*", options))
+			{
+				if (file.Extension != ".dll" && !(top && file.Name is "BackupAgent.exe" or
+					"BackupAgent.deps.json" or "BackupAgent.runtimeconfig.json")) continue;
+				var target = Path.Combine(output, file.Name);
+				if (File.Exists(target) && (File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
+					throw new IOException("I file del servizio non possono essere collegamenti.");
+				file.CopyTo(target, true);
+			}
+			foreach (var child in input.EnumerateDirectories("*", options))
+			{
+				if (top && child.Name != "runtimes" && !child.EnumerateFiles("*.resources.dll", options).Any()) continue;
+				CopyDirectory(child, Path.Combine(output, child.Name), false);
+			}
+		}
+	}
+
 	public static void InstallOrStart()
 	{
-		var executable = Path.Combine(Root, "BackupAgent.exe");
-		if (!string.Equals(Environment.ProcessPath, executable, StringComparison.OrdinalIgnoreCase))
-			throw new IOException($"Apri come amministratore la versione pubblicata in {executable}.");
+		if ((Directory.CreateDirectory(Root).Attributes & FileAttributes.ReparsePoint) != 0)
+			throw new IOException("La cartella di Backup Agent non può essere un collegamento.");
 		if (Status() == null)
 		{
+			var executable = Path.Combine(Root, "BackupAgent.exe");
+			if (!string.Equals(Environment.ProcessPath, executable, StringComparison.OrdinalIgnoreCase))
+				CopyApplication(AppContext.BaseDirectory, Root);
 			var command = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"))
 			{
 				UseShellExecute = false, CreateNoWindow = true,
