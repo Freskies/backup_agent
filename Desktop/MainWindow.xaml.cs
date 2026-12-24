@@ -20,6 +20,7 @@ public partial class MainWindow
 	private bool Direct => Current == Engine.SqlServer && SqlFormat.SelectedIndex == 2;
 	private string? Destination => Direct ? ServerFolder.Text.Trim() : _localFolder;
 	private bool _busy;
+	private CancellationTokenSource? _search;
 	private Engine Current => (Engine)Provider.SelectedIndex;
 
 	[STAThread]
@@ -75,7 +76,7 @@ public partial class MainWindow
 		var sql = Current == Engine.SqlServer;
 		var file = Current == Engine.Sqlite;
 		HostLabel.Content = file ? "Percorso del file" : "Server";
-		Host.Text = file ? "" : sql ? @".\SQLEXPRESS" : "localhost";
+		Host.Text = "";
 		ChooseFile.Visibility = file ? Visibility.Visible : Visibility.Collapsed;
 		PortSection.Visibility = sql || file ? Visibility.Collapsed : Visibility.Visible;
 		Port.Text = Current == Engine.PostgreSql ? "5432" : "3306";
@@ -85,7 +86,59 @@ public partial class MainWindow
 		ChangeLogin(sender, e);
 		SqlFormat.Visibility = sql ? Visibility.Visible : Visibility.Collapsed;
 		ChangeFormat(sender, e);
-		Message("Imposta la connessione per iniziare.");
+		FindInstances();
+	}
+
+	private async void FindInstances()
+	{
+		_search?.Cancel();
+		Host.ItemsSource = null;
+		var engine = Current;
+		if (engine == Engine.Sqlite)
+		{
+			Message("Imposta la connessione per iniziare.");
+			return;
+		}
+		var token = (_search = new CancellationTokenSource()).Token;
+		var found = new List<string>();
+		Message("Ricerca delle istanze in corso…");
+		try
+		{
+			if (engine == Engine.SqlServer)
+			{
+				found.AddRange(await Task.Run(InstanceDiscovery.FindSqlServerLocal, token));
+				var partial = found.ToArray();
+				_ = Dispatcher.InvokeAsync(() => ShowInstances(token, partial, "Ricerca in rete in corso…"));
+				var network = await InstanceDiscovery.FindSqlServerNetworkAsync(token);
+				found.AddRange(network.Where(host => !found.Contains(host, StringComparer.OrdinalIgnoreCase)));
+			}
+			else
+			{
+				found.AddRange(await InstanceDiscovery.FindServerAsync(engine, token));
+			}
+		}
+		catch (OperationCanceledException)
+		{
+			return;
+		}
+		catch (Exception)
+		{
+			// An unexpected failure only means fewer results: the server can still be typed by hand.
+		}
+		var result = found.ToArray();
+		_ = Dispatcher.InvokeAsync(() => ShowInstances(token, result, null));
+	}
+
+	private void ShowInstances(CancellationToken token, string[] found, string? pending)
+	{
+		if (token.IsCancellationRequested) return;
+		var typed = Host.Text;
+		Host.ItemsSource = found;
+		Host.Text = string.IsNullOrWhiteSpace(typed) && found.Length > 0 ? found[0] : typed;
+		if (_busy || _database != null) return;
+		Message(pending ?? (found.Length == 0
+			? "Nessuna istanza trovata. Inserisci il server a mano."
+			: $"Istanze trovate: {found.Length}. Scegli il server o inserisci un indirizzo."));
 	}
 
 	private void ChangeEncryption(object sender, RoutedEventArgs e) => UpdateFormat();
