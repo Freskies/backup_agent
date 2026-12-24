@@ -96,7 +96,7 @@
 								<ComboBoxItem>SQLite</ComboBoxItem>
 							</ComboBox>
 							<Label x:Name="HostLabel" Content="Server" Target="{Binding ElementName=Host}"/>
-							<TextBox x:Name="Host"/>
+							<ComboBox x:Name="Host" IsEditable="True" Height="38" Padding="9,7" AutomationProperties.Name="Server"/>
 							<Button x:Name="ChooseFile" Click="PickFile" Margin="0,10,0,0" Background="#29416A">Scegli file SQLite</Button>
 							<StackPanel x:Name="PortSection">
 								<Label Content="Porta" Target="{Binding ElementName=Port}"/>

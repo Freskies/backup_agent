@@ -26,7 +26,9 @@ troncamenti, conflitti tra file e il blocco del BAK diretto con cifratura.
 Un file bloccato simula il fallimento della pulizia dopo un errore di backup.
 Il test verifica che restino disponibili entrambi gli errori e il percorso da eliminare.
 I risultati attesi sono `Backup encryption OK`, `SQLite OK`, `Database factory OK`,
-`BAK move OK`, `BAK destination check OK` e `SQL format selection OK`.
+`Instance discovery OK`, `BAK move OK`, `BAK destination check OK` e `SQL format selection OK`.
+`CheckDiscovery` verifica che la finestra non proponga un server predefinito, che la ricerca restituisca
+host nel formato atteso e che una ricerca in rete già annullata si interrompa.
 
 Opzioni aggiuntive da passare dopo `--` al comando precedente
 

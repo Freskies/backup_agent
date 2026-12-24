@@ -12,6 +12,15 @@ il percorso del backup. Entrambi accettano una funzione per comunicare l’avanz
 - `MySqlDatabase` e `MariaDbDatabase` condividono query e opzioni in `MySqlDatabaseBase`.
   La prima usa `mysql` e `mysqldump`, la seconda `mariadb` e `mariadb-dump`.
 
+`InstanceDiscovery` trova i server senza aprire connessioni autenticate e non solleva errori:
+se una fonte non è leggibile restituisce meno risultati. Per SQL Server `FindSqlServerLocal`
+legge le istanze dal registro (`localhost` per quella predefinita, `.\NOME` per le altre) e
+`FindSqlServerNetworkAsync` interroga la rete con `SqlDataSourceEnumerator`, in modo lento
+e interrompibile con il token. Per PostgreSQL, MySQL e MariaDB `FindServerAsync` restituisce
+`localhost` se esiste il servizio Windows del motore oppure la porta standard risponde entro 700 ms.
+MySQL e MariaDB condividono la porta 3306, quindi una porta aperta vale solo se nessun servizio
+indica l’altro motore.
+
 `DatabaseClientRunner` cerca gli eseguibili nelle cartelle di installazione e nel PATH.
 Se un client termina con un errore, segnala il codice di uscita tramite `IOException`.
 `BackupFile` controlla la destinazione locale e rinomina le esportazioni temporanee

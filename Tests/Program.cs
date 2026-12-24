@@ -13,6 +13,31 @@ namespace BackupAgent.Tests;
 
 internal static class Program
 {
+	private static async Task CheckDiscovery()
+	{
+		var window = new MainWindow();
+		if (window.Host.Text.Length != 0) throw new Exception("Unexpected default server");
+		window.Close();
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+		var local = InstanceDiscovery.FindSqlServerLocal();
+		if (local.Any(host => host != "localhost" && !host.StartsWith(@".\", StringComparison.Ordinal)))
+			throw new Exception("Unexpected local SQL Server host format");
+		foreach (var engine in new[] { Engine.PostgreSql, Engine.MySql, Engine.MariaDb })
+			if (await InstanceDiscovery.FindServerAsync(engine, timeout.Token) is { Length: > 0 } hosts && hosts is not ["localhost"])
+				throw new Exception($"Unexpected {engine} host");
+		using var cancelled = new CancellationTokenSource();
+		cancelled.Cancel();
+		try
+		{
+			await InstanceDiscovery.FindSqlServerNetworkAsync(cancelled.Token);
+			throw new Exception("Cancelled network search completed");
+		}
+		catch (OperationCanceledException)
+		{
+		}
+		Console.WriteLine($"Instance discovery OK ({local.Length} local SQL Server)");
+	}
+
 	private static async Task CheckElevation(BackupSettings settings)
 	{
 		foreach (var input in new BackupSettings?[] { null, settings })
@@ -59,6 +84,7 @@ internal static class Program
 		{
 			CheckSqlite(folder);
 			CheckFactory();
+			CheckDiscovery().GetAwaiter().GetResult();
 			CheckMove(folder);
 			var sql = DatabaseFactory.Create(Engine.SqlServer, @".\MissingInstance", "", "", "");
 			var steps = new List<string>();

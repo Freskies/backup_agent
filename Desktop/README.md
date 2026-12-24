@@ -17,6 +17,14 @@ Con **Cifra backup** la finestra passa il client e la chiave pubblica a
 diventa una cartella temporanea locale. **Strumenti → Genera chiavi** e **Strumenti → Decifra backup**
 sono disponibili anche senza connessione al database.
 
+All’avvio e a ogni cambio di motore `MainWindow.FindInstances` cerca in background i server
+con [InstanceDiscovery](Databases/README.md), senza proporre un server predefinito.
+Il campo **Server** è una casella modificabile: l’elenco contiene le istanze trovate e
+la prima compila il campo se è ancora vuoto. Quello che scrivi non viene mai sostituito.
+Per SQL Server compaiono prima le istanze locali e poi, in coda, quelle visibili in rete.
+Se non trova nulla la barra di stato lo segnala e puoi digitare il server a mano.
+Con SQLite non c’è ricerca: scegli il file.
+
 - SQL Server usa SqlClient e DacFx. Indica un’istanza come `.\SQLEXPRESS` o `server,porta`.
   Il formato predefinito **Backup con trasferimento locale (.bak)** usa `BACKUP DATABASE` con `COPY_ONLY`
   e `CHECKSUM`, seguito da `RESTORE VERIFYONLY`. Servono i permessi di backup e verifica.
